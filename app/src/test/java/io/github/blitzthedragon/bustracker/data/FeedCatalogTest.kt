@@ -57,6 +57,31 @@ class FeedCatalogTest {
     }
 
     @Test
+    fun openOnlySkipsFeedsThatNeedKeys() {
+        // Dallas: the open two-city feed stays, the local feed that needs a key is dropped.
+        assertEquals(listOf("mdb-8"), catalog.findNear(32.7767, -96.7970, openOnly = true).map { it.id })
+    }
+
+    @Test
+    fun bundledFeedsMergeWithTheCatalog() {
+        val bundled = FeedCatalog.parse(
+            StringReader(
+                "id,data_type,entity_type,provider,urls.direct_download,urls.authentication_type," +
+                    "location.bounding_box.minimum_latitude,location.bounding_box.maximum_latitude," +
+                    "location.bounding_box.minimum_longitude,location.bounding_box.maximum_longitude,status\n" +
+                    "tl:f-dp3-pace~rt,gtfs_rt,vp,Pace Suburban Bus,https://tmweb.pacebus.com/vp.pb,0,41.2,42.5,-88.5,-87.5,active\n" +
+                    // Same URL as a catalog feed: the catalog's entry wins.
+                    "tl:f-dup~rt,gtfs_rt,vp,Duplicate,https://example.com/mt-vp.pb,0,44.7,45.2,-93.6,-92.9,active\n",
+            ),
+        )
+        val merged = catalog + bundled.filter { it.id.startsWith("tl:") }
+        assertEquals(listOf("tl:f-dp3-pace~rt"), merged.findNear(41.8781, -87.6298, openOnly = true).map { it.id })
+        val minneapolis = merged.findNear(44.9778, -93.2650, openOnly = true).map { it.id }
+        assertTrue("mdb-2" in minneapolis)
+        assertTrue("tl:f-dup~rt" !in minneapolis)
+    }
+
+    @Test
     fun keepsOpenFeedsWithStretchedBoxes() {
         // The app verifies open feeds against real positions, so a stretched box is no reason to drop one.
         assertEquals(listOf("mdb-40"), catalog.findNear(52.3676, 4.9041, countryHint = "NL").map { it.id })

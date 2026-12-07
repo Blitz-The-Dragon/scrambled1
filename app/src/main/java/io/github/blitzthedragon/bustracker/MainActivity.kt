@@ -18,7 +18,6 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -41,7 +40,6 @@ import io.github.blitzthedragon.bustracker.data.HttpStatusException
 import io.github.blitzthedragon.bustracker.data.ProtoException
 import io.github.blitzthedragon.bustracker.data.RealtimeFeed
 import io.github.blitzthedragon.bustracker.data.VehicleRecord
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -53,7 +51,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
@@ -409,18 +406,17 @@ class MainActivity : AppCompatActivity() {
         updateVehicles()
         discoveryJob = lifecycleScope.launch {
             setStatus(getString(R.string.status_finding_feeds), busy = true)
-            val country = async(Dispatchers.IO) { countryCodeAt(point) }
             val loaded = loadCatalog()
             if (loaded == null) {
                 setStatus(getString(R.string.status_catalog_failed), busy = false)
                 return@launch
             }
-            val countryHint = withTimeoutOrNull(COUNTRY_LOOKUP_TIMEOUT_MS) { country.await() }
+            // Only feeds anyone can use: no API keys, nothing to set up.
             val found = withContext(Dispatchers.Default) {
-                loaded.findNear(point.latitude, point.longitude, countryHint)
+                loaded.findNear(point.latitude, point.longitude, openOnly = true)
             }
             feeds = found
-            for (feed in found) feedStates[feed.id] = initialState(feed)
+            for (feed in found) feedStates[feed.id] = FeedState.Loading
             if (found.isEmpty()) {
                 setStatus(getString(R.string.status_no_feeds), busy = false)
             } else {
@@ -430,56 +426,56 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Country of the chosen spot from the phone's geocoder, when it has one. Blocking. */
-    private fun countryCodeAt(point: GeoPoint): String? {
-        if (!Geocoder.isPresent()) return null
-        return try {
-            @Suppress("DEPRECATION")
-            val address = Geocoder(this, Locale.US).getFromLocation(point.latitude, point.longitude, 1)?.firstOrNull()
-            address?.countryCode
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    private fun initialState(feed: RealtimeFeed): FeedState = when {
-        feed.needsSpecialAccess -> FeedState.SpecialAccess
-        feed.needsApiKey && apiKeyFor(feed) == null -> FeedState.NeedsKey
-        else -> FeedState.Loading
-    }
-
-    /** The catalog is cached for a few days; a stale copy is still used if the download fails. */
+    /**
+     * The feed list: the live Mobility Database catalog (kept for a few days) plus the extra
+     * Transitland feeds bundled with the app. Without a connection to the catalog, the bundled
+     * snapshot of it is used instead, so the app works from the first launch either way.
+     */
     private suspend fun loadCatalog(): FeedCatalog? = catalogLock.withLock {
         catalog?.let { return@withLock it }
         val loaded = withContext(Dispatchers.IO) {
-            val file = File(filesDir, CATALOG_FILE)
-            val fresh = file.exists() && System.currentTimeMillis() - file.lastModified() < CATALOG_MAX_AGE_MS
-            if (!fresh) {
-                val downloaded = try {
-                    val bytes = Http.get(FeedCatalog.CATALOG_URL, readTimeoutMs = 60_000)
-                    val parsed = FeedCatalog.parse(bytes.inputStream().reader().buffered())
-                    if (parsed.realtimeFeeds.isNotEmpty()) {
-                        file.writeBytes(bytes)
-                        parsed
-                    } else {
-                        null
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
-                }
-                if (downloaded != null) return@withContext downloaded
-            }
-            if (!file.exists()) return@withContext null
-            try {
-                file.bufferedReader().use { FeedCatalog.parse(it) }.takeIf { it.realtimeFeeds.isNotEmpty() }
-            } catch (e: Exception) {
-                null
+            val bundled = readBundledCatalog()
+            val live = readLiveCatalog()
+            when {
+                live != null && bundled != null -> live + bundled.filter { it.id.startsWith(TRANSITLAND_PREFIX) }
+                live != null -> live
+                else -> bundled
             }
         }
         catalog = loaded
         loaded
+    }
+
+    /** Blocking. */
+    private fun readBundledCatalog(): FeedCatalog? = try {
+        assets.open(BUNDLED_CATALOG).bufferedReader().use { FeedCatalog.parse(it) }
+            .takeIf { it.realtimeFeeds.isNotEmpty() }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Blocking. Uses the saved copy when it's recent, or when a new one can't be downloaded. */
+    private fun readLiveCatalog(): FeedCatalog? {
+        val file = File(filesDir, CATALOG_FILE)
+        val fresh = file.exists() && System.currentTimeMillis() - file.lastModified() < CATALOG_MAX_AGE_MS
+        if (!fresh) {
+            try {
+                val bytes = Http.get(FeedCatalog.CATALOG_URL, readTimeoutMs = 60_000)
+                val parsed = FeedCatalog.parse(bytes.inputStream().reader().buffered())
+                if (parsed.realtimeFeeds.isNotEmpty()) {
+                    file.writeBytes(bytes)
+                    return parsed
+                }
+            } catch (e: Exception) {
+                // Fall back to the saved copy, if any.
+            }
+        }
+        if (!file.exists()) return null
+        return try {
+            file.bufferedReader().use { FeedCatalog.parse(it) }.takeIf { it.realtimeFeeds.isNotEmpty() }
+        } catch (e: Exception) {
+            null
+        }
     }
 
     private fun refreshNow() {
@@ -538,11 +534,8 @@ class MainActivity : AppCompatActivity() {
 
     /** Runs on a background thread. */
     private fun fetchFeed(feed: RealtimeFeed, area: GeoPoint): FetchResult {
-        if (feed.needsSpecialAccess) return FetchResult(FeedState.SpecialAccess, null)
-        val key = apiKeyFor(feed)
-        if (feed.needsApiKey && key == null) return FetchResult(FeedState.NeedsKey, null)
         return try {
-            val request = feed.request(key)
+            val request = feed.request(null)
             val snapshot = GtfsRealtime.parse(Http.get(request.url, request.headers))
             val nowSeconds = System.currentTimeMillis() / 1000
             val reference = if (snapshot.headerTimestamp > 0) snapshot.headerTimestamp else nowSeconds
@@ -556,12 +549,7 @@ class MainActivity : AppCompatActivity() {
             val vehicles = records.map { toVehicle(feed, it) }
             FetchResult(FeedState.Live(vehicles.size), vehicles)
         } catch (e: HttpStatusException) {
-            val denied = e.code == 401 || e.code == 403
-            val reason = when {
-                denied && feed.needsApiKey -> getString(R.string.feed_bad_key)
-                denied -> getString(R.string.feed_denied, e.code)
-                else -> "HTTP ${e.code}"
-            }
+            val reason = if (e.code == 401 || e.code == 403) getString(R.string.feed_denied, e.code) else "HTTP ${e.code}"
             FetchResult(FeedState.Failed(reason), null)
         } catch (e: ProtoException) {
             FetchResult(FeedState.Failed(getString(R.string.feed_unreadable)), null)
@@ -602,10 +590,8 @@ class MainActivity : AppCompatActivity() {
         val count = vehicleOverlay.vehicles.size
         val states = feeds.mapNotNull { feedStates[it.id] }
         val live = states.count { it is FeedState.Live }
-        val needKey = states.count { it is FeedState.NeedsKey }
         val farAway = states.count { it is FeedState.FarAway }
         val text = when {
-            count == 0 && live == 0 && needKey > 0 -> getString(R.string.status_all_need_key)
             count == 0 && live == 0 && farAway == states.size -> getString(R.string.status_none_nearby)
             count == 0 && live == 0 -> getString(R.string.status_feeds_down)
             else -> {
@@ -613,7 +599,6 @@ class MainActivity : AppCompatActivity() {
                     resources.getQuantityString(R.plurals.vehicles_count, count, count),
                     resources.getQuantityString(R.plurals.live_feeds_count, live, live),
                 )
-                if (needKey > 0) parts.add(resources.getQuantityString(R.plurals.feeds_need_key, needKey, needKey))
                 val time = DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(lastUpdated))
                 parts.add(getString(R.string.updated_at, time))
                 parts.joinToString(" · ")
@@ -682,7 +667,7 @@ class MainActivity : AppCompatActivity() {
 
     // endregion
 
-    // region Feed list and API keys
+    // region Feed list
 
     private fun showFeedsDialog() {
         val current = feeds
@@ -703,18 +688,16 @@ class MainActivity : AppCompatActivity() {
         val items = ordered.map { describeFeed(it) }.toTypedArray()
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.feeds_title)
-            .setItems(items) { _, which -> onFeedTapped(ordered[which]) }
+            .setItems(items) { _, which -> showFeedInfo(ordered[which]) }
             .setPositiveButton(R.string.close, null)
             .show()
     }
 
     private fun listOrder(state: FeedState?): Int = when (state) {
         is FeedState.Live -> 0
-        FeedState.NeedsKey -> 1
-        FeedState.Loading, null -> 2
-        is FeedState.Failed -> 3
-        FeedState.SpecialAccess -> 4
-        is FeedState.FarAway -> 5
+        FeedState.Loading, null -> 1
+        is FeedState.Failed -> 2
+        is FeedState.FarAway -> 3
     }
 
     private fun describeFeed(feed: RealtimeFeed): String {
@@ -722,24 +705,13 @@ class MainActivity : AppCompatActivity() {
             is FeedState.Live -> resources.getQuantityString(R.plurals.feed_live, state.vehicles, state.vehicles)
             is FeedState.Failed -> getString(R.string.feed_failed, state.reason)
             is FeedState.FarAway -> getString(R.string.feed_far_away, Format.distance(state.km, miles))
-            FeedState.NeedsKey -> getString(R.string.feed_needs_key)
-            FeedState.SpecialAccess -> getString(R.string.feed_special_access)
             FeedState.Loading, null -> getString(R.string.feed_loading)
         }
         return feed.displayName + "\n" + status
     }
 
-    private fun onFeedTapped(feed: RealtimeFeed) {
-        when {
-            feed.needsApiKey -> showApiKeyDialog(feed)
-            feed.needsSpecialAccess -> showFeedInfo(feed, getString(R.string.feed_special_access_detail))
-            else -> showFeedInfo(feed, null)
-        }
-    }
-
-    private fun showFeedInfo(feed: RealtimeFeed, note: String?) {
+    private fun showFeedInfo(feed: RealtimeFeed) {
         val parts = mutableListOf<String>()
-        if (note != null) parts.add(note)
         val state = feedStates[feed.id]
         if (state is FeedState.Live) {
             parts.add(resources.getQuantityString(R.plurals.feed_live, state.vehicles, state.vehicles))
@@ -749,44 +721,17 @@ class MainActivity : AppCompatActivity() {
             parts.add(getString(R.string.feed_far_away, Format.distance(state.km, miles)))
         }
         parts.add(getString(R.string.feed_source, feed.url))
+        val directory = if (feed.id.startsWith(TRANSITLAND_PREFIX)) "Transitland" else "the Mobility Database"
+        parts.add(getString(R.string.feed_listed_by, directory))
         val builder = MaterialAlertDialogBuilder(this)
             .setTitle(feed.displayName)
             .setMessage(parts.joinToString("\n\n"))
             .setPositiveButton(android.R.string.ok, null)
-        val website = feed.authInfoUrl.ifBlank { feed.licenseUrl }
-        if (website.isNotBlank()) {
-            builder.setNeutralButton(R.string.open_website) { _, _ -> openUrl(website) }
+        if (feed.licenseUrl.isNotBlank()) {
+            builder.setNeutralButton(R.string.open_website) { _, _ -> openUrl(feed.licenseUrl) }
         }
         builder.show()
     }
-
-    private fun showApiKeyDialog(feed: RealtimeFeed) {
-        val input = EditText(this)
-        input.setSingleLine()
-        input.hint = getString(R.string.api_key_hint)
-        input.setText(apiKeyFor(feed).orEmpty())
-        val container = FrameLayout(this)
-        container.setPadding(dp(24), dp(8), dp(24), 0)
-        container.addView(input)
-
-        val builder = MaterialAlertDialogBuilder(this)
-            .setTitle(feed.displayName)
-            .setMessage(R.string.api_key_message)
-            .setView(container)
-            .setPositiveButton(R.string.save) { _, _ ->
-                prefs.edit().putString(KEY_API_PREFIX + feed.id, input.text.toString().trim()).apply()
-                feedStates[feed.id] = initialState(feed)
-                startRefreshLoop()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-        if (feed.authInfoUrl.isNotBlank()) {
-            builder.setNeutralButton(R.string.get_key) { _, _ -> openUrl(feed.authInfoUrl) }
-        }
-        builder.show()
-    }
-
-    private fun apiKeyFor(feed: RealtimeFeed): String? =
-        prefs.getString(KEY_API_PREFIX + feed.id, null)?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun openUrl(url: String) {
         try {
@@ -805,14 +750,14 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_LAT = "area_lat"
         private const val KEY_LON = "area_lon"
         private const val KEY_ZOOM = "zoom"
-        private const val KEY_API_PREFIX = "api_key_"
         private const val CATALOG_FILE = "feeds_v2.csv"
+        private const val BUNDLED_CATALOG = "feeds_bundled.csv"
+        private const val TRANSITLAND_PREFIX = "tl:"
         private const val CATALOG_MAX_AGE_MS = 3L * 24 * 60 * 60 * 1000
         private const val REFRESH_INTERVAL_MS = 20_000L
         private const val KEEP_AFTER_FAILURE_MS = 2 * 60_000L
         private const val STALE_AFTER_SECONDS = 30L * 60
         private const val NEARBY_KM = 60.0
-        private const val COUNTRY_LOOKUP_TIMEOUT_MS = 4_000L
         private const val LOCATE_TIMEOUT_MS = 20_000L
         private const val RECENT_FIX_MS = 15 * 60_000L
         private const val AREA_ZOOM = 13.5

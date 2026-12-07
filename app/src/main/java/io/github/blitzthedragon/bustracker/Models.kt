@@ -16,8 +16,6 @@ class Vehicle(
 
 sealed class FeedState {
     object Loading : FeedState()
-    object NeedsKey : FeedState()
-    object SpecialAccess : FeedState()
     data class Live(val vehicles: Int) : FeedState()
     data class Failed(val reason: String) : FeedState()
 

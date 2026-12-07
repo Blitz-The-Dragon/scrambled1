@@ -27,6 +27,16 @@ jobs:
           java-version: "17"
           cache: gradle
 
+      # The app ships with a list of open feeds from the Mobility Database and Transitland, so
+      # it works on first launch with nothing to set up. If this step fails, the copy already
+      # in the repository is used.
+      - name: Build the bundled feed list
+        continue-on-error: true
+        run: |
+          git clone -q --depth 1 https://github.com/transitland/transitland-atlas.git "$RUNNER_TEMP/atlas"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/feeds_v2.csv" https://files.mobilitydatabase.org/feeds_v2.csv
+          python3 tools/build_feed_bundle.py "$RUNNER_TEMP/atlas" "$RUNNER_TEMP/feeds_v2.csv" app/src/main/assets/feeds_bundled.csv
+
       - name: Build APKs
         run: |
           chmod +x gradlew
@@ -44,6 +54,7 @@ jobs:
           mkdir -p out
           cp app/build/outputs/apk/release/*.apk out/ 2>/dev/null || true
           cp app/build/outputs/apk/debug/*.apk out/ 2>/dev/null || true
+          cp app/src/main/assets/feeds_bundled.csv out/ 2>/dev/null || true
           BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
           echo "Using build-tools at $BT"
           cp "$BT/lib/apksigner.jar" out/ 2>/dev/null || true

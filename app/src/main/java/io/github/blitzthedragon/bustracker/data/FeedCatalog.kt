@@ -131,6 +131,13 @@ class FeedCatalog private constructor(
 
     val staticFeedCount: Int get() = staticFeeds.size
 
+    /** Both catalogs together; where they list the same feed URL, this one's entry wins. */
+    operator fun plus(other: FeedCatalog): FeedCatalog =
+        FeedCatalog(realtimeFeeds + other.realtimeFeeds, other.staticFeeds + staticFeeds)
+
+    fun filter(predicate: (RealtimeFeed) -> Boolean): FeedCatalog =
+        FeedCatalog(realtimeFeeds.filter(predicate), staticFeeds)
+
     /**
      * Realtime vehicle feeds that may serve the given point, most local and easiest to use
      * first. Pass the point's country code as [countryHint] when it is known.
@@ -144,6 +151,7 @@ class FeedCatalog private constructor(
         lat: Double,
         lon: Double,
         countryHint: String? = null,
+        openOnly: Boolean = false,
         marginKm: Double = DEFAULT_MARGIN_KM,
         limit: Int = MAX_FEEDS,
     ): List<RealtimeFeed> {
@@ -155,6 +163,7 @@ class FeedCatalog private constructor(
         val countries = if (hint.isNotEmpty()) setOf(hint) else localCountries(nearbyStatic)
 
         val matches = realtimeFeeds.filter { feed ->
+            if (openOnly && feed.authType != 0) return@filter false
             val boxes = boxesOf(feed)
             val servesArea = boxes.any { covers(it) } ||
                 (boxes.isEmpty() && feed.staticRefs.isEmpty() && normalize(feed.provider) in nearbyProviders)

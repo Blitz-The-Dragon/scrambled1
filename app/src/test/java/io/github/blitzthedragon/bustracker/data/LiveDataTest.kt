@@ -31,6 +31,13 @@ class LiveDataTest {
         "Tulsa" to (36.1540 to -95.9928),
         "Wichita" to (37.6872 to -97.3301),
         "Birmingham AL" to (33.5186 to -86.8104),
+        "Louisville" to (38.2527 to -85.7585),
+        "Indianapolis" to (39.7684 to -86.1581),
+        "Little Rock" to (34.7465 to -92.2896),
+        "Lincoln NE" to (40.8136 to -96.7026),
+        "Fargo" to (46.8772 to -96.7898),
+        "Corpus Christi" to (27.8006 to -97.3964),
+        "Naperville" to (41.7508 to -88.1535),
         "New York" to (40.7128 to -74.0060),
         "Boston" to (42.3601 to -71.0589),
         "Seattle" to (47.6062 to -122.3321),
@@ -82,13 +89,26 @@ class LiveDataTest {
             println("LIVE HINT $name ($hint): " + found.joinToString(" | ") { "${it.displayName} [auth=${it.authType}]" })
         }
 
-        // Same rule as the app: a feed is shown only if a vehicle is within 60 km of the chosen spot.
-        val deadline = System.currentTimeMillis() + 5 * 60_000
+        // The app's feed list: the live catalog plus the Transitland feeds bundled with the app.
+        val bundleFile = java.io.File("src/main/assets/feeds_bundled.csv")
+        val merged = if (bundleFile.exists()) {
+            val bundled = bundleFile.bufferedReader().use { FeedCatalog.parse(it) }
+            val extras = bundled.filter { it.id.startsWith("tl:") }
+            println("LIVE bundle: ${bundled.realtimeFeeds.size} rows, ${extras.realtimeFeeds.size} from Transitland")
+            catalog + extras
+        } else {
+            println("LIVE bundle: missing")
+            catalog
+        }
+
+        // Same rules as the app: open feeds only, and a feed is shown only if a vehicle is
+        // within 60 km of the chosen spot.
+        val deadline = System.currentTimeMillis() + 6 * 60_000
         for ((name, point) in places) {
-            val found = catalog.findNear(point.first, point.second)
-            println("LIVE AREA $name: ${found.size} -> " + found.joinToString(" | ") { "${it.displayName} [${it.id} auth=${it.authType} ${it.status}]" })
+            val found = merged.findNear(point.first, point.second, openOnly = true)
+            println("LIVE AREA $name: ${found.size} -> " + found.joinToString(" | ") { "${it.displayName} [${it.id} ${it.status}]" })
             val checks = mutableListOf<String>()
-            for (feed in found.filter { it.authType == 0 }.take(4)) {
+            for (feed in found.take(5)) {
                 if (System.currentTimeMillis() > deadline) break
                 checks += try {
                     val request = feed.request(null)
