@@ -80,7 +80,7 @@ data class RealtimeFeed(
 
     fun request(apiKey: String?): FeedRequest {
         val key = apiKey?.trim().orEmpty()
-        if (key.isEmpty() || apiKeyParameter.isBlank()) return FeedRequest(url, emptyMap())
+        if (key.isEmpty() || apiKeyParameter.isBlank()) return FeedRequest(url, PROTOBUF_HEADERS)
         return when (authType) {
             1 -> {
                 val encodedKey = URLEncoder.encode(key, "UTF-8")
@@ -91,11 +91,18 @@ data class RealtimeFeed(
                     val separator = if (url.contains('?')) "&" else "?"
                     url + separator + URLEncoder.encode(apiKeyParameter, "UTF-8") + "=" + encodedKey
                 }
-                FeedRequest(withKey, emptyMap())
+                FeedRequest(withKey, PROTOBUF_HEADERS)
             }
-            2 -> FeedRequest(url, mapOf(apiKeyParameter to key))
-            else -> FeedRequest(url, emptyMap())
+            2 -> FeedRequest(url, PROTOBUF_HEADERS + (apiKeyParameter to key))
+            else -> FeedRequest(url, PROTOBUF_HEADERS)
         }
+    }
+
+    private companion object {
+        /** Some servers return a human-readable version unless asked for protobuf. */
+        val PROTOBUF_HEADERS = mapOf(
+            "Accept" to "application/x-protobuf, application/x-google-protobuf, application/octet-stream;q=0.9, */*;q=0.8",
+        )
     }
 }
 
@@ -141,7 +148,8 @@ class FeedCatalog private constructor(
                 (boxes.isEmpty() && feed.staticRefs.isEmpty() && normalize(feed.provider) in nearbyProviders)
             val foreign = countries.isNotEmpty() && feed.countryCode.isNotEmpty() && feed.countryCode !in countries
             val doubtful = boxes.isNotEmpty() && boxes.none { it.isPlausible && covers(it) }
-            servesArea && !(feed.authType != 0 && (foreign || doubtful))
+            val confirmedCountry = hint.isNotEmpty() && feed.countryCode == hint
+            servesArea && (feed.authType == 0 || (!foreign && (!doubtful || confirmedCountry)))
         }
 
         return matches

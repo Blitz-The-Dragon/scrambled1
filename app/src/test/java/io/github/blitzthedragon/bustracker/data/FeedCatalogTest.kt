@@ -48,7 +48,7 @@ class FeedCatalogTest {
     fun ignoresHugeBoxesAndForeignKeyedFeeds() {
         // Houston: only the continent-spanning Australian box covers it, and that feed needs a key.
         assertTrue(catalog.findNear(29.7604, -95.3698).isEmpty())
-        assertTrue(catalog.findNear(29.7604, -95.3698, countryHint = "AU").isEmpty())
+        assertTrue(catalog.findNear(29.7604, -95.3698, countryHint = "US").isEmpty())
         // Minneapolis: the local schedule feeds are American, so the Swedish keyed feed is dropped.
         // The open Canadian one stays; the app checks its vehicles are actually nearby.
         val found = catalog.findNear(44.9778, -93.2650).map { it.id }
@@ -60,6 +60,14 @@ class FeedCatalogTest {
     fun keepsOpenFeedsWithStretchedBoxes() {
         // The app verifies open feeds against real positions, so a stretched box is no reason to drop one.
         assertEquals(listOf("mdb-40"), catalog.findNear(52.3676, 4.9041, countryHint = "NL").map { it.id })
+    }
+
+    @Test
+    fun keepsKeyedFeedsWithStretchedBoxesWhenTheCountryIsConfirmed() {
+        // Sydney's own keyed feed has a box stretched across the Pacific; the phone's
+        // geocoder confirming the country is enough to keep it.
+        assertTrue(catalog.findNear(-33.0, 150.5).isEmpty())
+        assertEquals(listOf("mdb-21"), catalog.findNear(-33.0, 150.5, countryHint = "AU").map { it.id })
     }
 
     @Test
@@ -110,7 +118,8 @@ class FeedCatalogTest {
         assertEquals("https://example.com/dallas.pb", dallas.request(null).url)
 
         val header = dallas.copy(authType = 2, apiKeyParameter = "x-api-key")
-        assertEquals(mapOf("x-api-key" to "k1"), header.request("k1").headers)
+        assertEquals("k1", header.request("k1").headers["x-api-key"])
+        assertTrue(header.request("k1").headers["Accept"].orEmpty().startsWith("application/x-protobuf"))
 
         val placeholder = dallas.copy(url = "https://example.com/vp?api_key=YOUR_KEY&format=pb")
         assertEquals("https://example.com/vp?api_key=k2&format=pb", placeholder.request("k2").url)

@@ -76,7 +76,7 @@ class LiveDataTest {
                         "diag ${Math.round(box.diagonalKm)} km plausible=${box.isPlausible}",
             )
         }
-        for ((name, hint) in listOf("London" to "GB", "Amsterdam" to "NL", "Stockholm" to "SE")) {
+        for ((name, hint) in listOf("London" to "GB", "Amsterdam" to "NL", "Stockholm" to "SE", "Sydney" to "AU", "Houston" to "US")) {
             val point = places.firstOrNull { it.first == name }?.second ?: continue
             val found = catalog.findNear(point.first, point.second, countryHint = hint)
             println("LIVE HINT $name ($hint): " + found.joinToString(" | ") { "${it.displayName} [auth=${it.authType}]" })
@@ -91,7 +91,16 @@ class LiveDataTest {
             for (feed in found.filter { it.authType == 0 }.take(4)) {
                 if (System.currentTimeMillis() > deadline) break
                 checks += try {
-                    val snapshot = GtfsRealtime.parse(Http.get(feed.url))
+                    val request = feed.request(null)
+                    val data = Http.get(request.url, request.headers)
+                    val snapshot = try {
+                        GtfsRealtime.parse(data)
+                    } catch (e: ProtoException) {
+                        val head = data.take(48).toByteArray()
+                        val text = String(head, Charsets.ISO_8859_1).map { if (it in ' '..'~') it else '.' }.joinToString("")
+                        val hex = head.joinToString(" ") { "%02x".format(it) }
+                        throw ProtoException("${e.message}; starts with \"$text\" [$hex] (${feed.url})")
+                    }
                     val nearest = Geo.nearestKm(point.first, point.second, snapshot.vehicles)
                     val verdict = when {
                         nearest == null -> "no vehicles right now"
