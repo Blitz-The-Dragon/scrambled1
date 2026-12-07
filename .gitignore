@@ -11,3 +11,5 @@ build/
 *.keystore
 *.jks
 *.p12
+__pycache__/
+*.pyc
