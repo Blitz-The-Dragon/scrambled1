@@ -15,7 +15,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 55
     steps:
       - name: Check out
         uses: actions/checkout@v5
@@ -48,6 +48,26 @@ jobs:
           LIVE_TESTS: "1"
         run: ./gradlew --no-daemon testReleaseUnitTest
 
+      # Launch the app in an emulator and take screenshots, to see what a phone would show.
+      - name: Enable KVM for the emulator
+        continue-on-error: true
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the app in an emulator
+        continue-on-error: true
+        timeout-minutes: 25
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash .github/emulator-check.sh
+
       - name: Collect outputs
         if: always()
         run: |
@@ -55,6 +75,7 @@ jobs:
           cp app/build/outputs/apk/release/*.apk out/ 2>/dev/null || true
           cp app/build/outputs/apk/debug/*.apk out/ 2>/dev/null || true
           cp app/src/main/assets/feeds_bundled.csv out/ 2>/dev/null || true
+          mkdir -p out/tiles && cp app/build/tiles/*.png out/tiles/ 2>/dev/null || true
           BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
           echo "Using build-tools at $BT"
           cp "$BT/lib/apksigner.jar" out/ 2>/dev/null || true

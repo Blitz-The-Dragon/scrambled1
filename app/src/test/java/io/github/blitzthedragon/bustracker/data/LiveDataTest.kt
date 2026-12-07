@@ -137,17 +137,45 @@ class LiveDataTest {
             if (checks.isNotEmpty()) println("LIVE CHECK $name: " + checks.joinToString(" | "))
         }
 
-        for (url in listOf(
-            "https://a.basemaps.cartocdn.com/rastertiles/voyager/12/1050/1522.png",
-            "https://tile.openstreetmap.org/12/1050/1522.png",
-        )) {
-            try {
-                val tile = Http.get(url)
-                val isPng = tile.size > 8 && tile[1] == 'P'.code.toByte() && tile[2] == 'N'.code.toByte()
-                println("LIVE TILE $url -> ${tile.size} bytes, png=$isPng")
-            } catch (e: Exception) {
-                println("LIVE TILE $url -> FAILED $e")
+        checkMapTiles()
+    }
+
+    /**
+     * Fetches two different map tiles from each provider the way the app does, saves them for a
+     * visual check, and flags placeholders: a provider that wants a key answers every request
+     * with the same small "API key required" image.
+     */
+    private fun checkMapTiles() {
+        val outDir = java.io.File("build/tiles").apply { mkdirs() }
+        val previousAgent = Http.userAgent
+        Http.userAgent = "io.github.blitzthedragon.bustracker" // what osmdroid sends from the app
+        try {
+            val providers = listOf(
+                "osm" to "https://tile.openstreetmap.org/",
+                "carto" to "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
+            )
+            // Downtown Chicago and downtown Milwaukee at street level.
+            val tiles = listOf("15/8407/12178", "15/8382/12035")
+            for ((name, base) in providers) {
+                val images = tiles.mapNotNull { path ->
+                    try {
+                        Http.get("$base$path.png").also { java.io.File(outDir, "$name-${path.replace('/', '_')}.png").writeBytes(it) }
+                    } catch (e: Exception) {
+                        println("LIVE TILE $name $path -> FAILED $e")
+                        null
+                    }
+                }
+                val identical = images.size == 2 && images[0].contentEquals(images[1])
+                val verdict = when {
+                    images.size < 2 -> "FAILED"
+                    identical -> "PLACEHOLDER (same image for different places)"
+                    images.any { it.size < 4000 } -> "SUSPICIOUS (tiny images)"
+                    else -> "OK"
+                }
+                println("LIVE TILE $name: sizes ${images.map { it.size }} -> $verdict")
             }
+        } finally {
+            Http.userAgent = previousAgent
         }
     }
 }

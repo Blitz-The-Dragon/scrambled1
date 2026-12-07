@@ -54,7 +54,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
-import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
@@ -187,7 +187,9 @@ class MainActivity : AppCompatActivity() {
     // region Map and controls
 
     private fun setUpMap() {
-        map.setTileSource(TILE_SOURCE)
+        // OpenStreetMap's own tiles: no account or key. osmdroid caches them and follows the
+        // tile usage policy; the user agent set in onCreate identifies the app.
+        map.setTileSource(TileSourceFactory.MAPNIK)
         map.setMultiTouchControls(true)
         map.setTilesScaledToDpi(true)
         map.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
@@ -765,22 +767,6 @@ class MainActivity : AppCompatActivity() {
         private val LOCATION_PERMISSIONS = arrayOf(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION,
-        )
-
-        /** CARTO's Voyager style on OpenStreetMap data: free, no key, and buses stand out on it. */
-        private val TILE_SOURCE = XYTileSource(
-            "CartoVoyager",
-            0,
-            20,
-            256,
-            ".png",
-            arrayOf(
-                "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
-                "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
-                "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
-                "https://d.basemaps.cartocdn.com/rastertiles/voyager/",
-            ),
-            "© OpenStreetMap contributors © CARTO",
         )
     }
 }

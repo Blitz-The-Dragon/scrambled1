@@ -48,4 +48,4 @@ The GitHub Actions workflow in `.github/workflows/build-apk.yml` regenerates the
 
 ## Credits
 
-Feed directories: Mobility Database by MobilityData, and Transitland Atlas by Interline Technologies. Map: © OpenStreetMap contributors, tiles © CARTO. Map view: osmdroid.
+Feed directories: Mobility Database by MobilityData, and Transitland Atlas by Interline Technologies. Map and tiles: © OpenStreetMap contributors. Map view: osmdroid.
