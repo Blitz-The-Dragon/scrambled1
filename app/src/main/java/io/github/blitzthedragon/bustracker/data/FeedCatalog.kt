@@ -114,9 +114,12 @@ class FeedCatalog private constructor(
 
     /**
      * Realtime vehicle feeds that may serve the given point, most local and easiest to use
-     * first. Open feeds are checked against real vehicle positions by the app afterwards; feeds
-     * that need a key can't be checked, so those from another country are left out. Pass the
-     * point's country code as [countryHint] when it is known.
+     * first. Pass the point's country code as [countryHint] when it is known.
+     *
+     * Catalog service areas are sometimes stretched by a stray stop on another continent, so
+     * matching is deliberately generous for open feeds: the app checks their real vehicle
+     * positions and hides any that run elsewhere. Feeds that need a key can't be checked that
+     * way, so they must have a sensible-sized area covering the point and be in the right country.
      */
     fun findNear(
         lat: Double,
@@ -125,21 +128,20 @@ class FeedCatalog private constructor(
         marginKm: Double = DEFAULT_MARGIN_KM,
         limit: Int = MAX_FEEDS,
     ): List<RealtimeFeed> {
-        fun covers(box: BoundingBox?) = box != null && box.isPlausible && box.contains(lat, lon, marginKm)
+        fun covers(box: BoundingBox?) = box != null && box.contains(lat, lon, marginKm)
 
         val nearbyStatic = staticFeeds.values.filter { covers(it.bbox) }
-        val nearbyIds = nearbyStatic.mapTo(HashSet()) { it.id }
         val nearbyProviders = nearbyStatic.mapNotNullTo(HashSet()) { normalize(it.provider).ifEmpty { null } }
         val hint = countryHint?.trim()?.uppercase().orEmpty()
         val countries = if (hint.isNotEmpty()) setOf(hint) else localCountries(nearbyStatic)
 
         val matches = realtimeFeeds.filter { feed ->
-            val servesArea = covers(feed.bbox) ||
-                feed.staticRefs.any { it in nearbyIds } ||
-                (feed.bbox == null && feed.staticRefs.isEmpty() && normalize(feed.provider) in nearbyProviders)
-            val foreignWithKey = feed.authType != 0 && countries.isNotEmpty() &&
-                feed.countryCode.isNotEmpty() && feed.countryCode !in countries
-            servesArea && !foreignWithKey
+            val boxes = boxesOf(feed)
+            val servesArea = boxes.any { covers(it) } ||
+                (boxes.isEmpty() && feed.staticRefs.isEmpty() && normalize(feed.provider) in nearbyProviders)
+            val foreign = countries.isNotEmpty() && feed.countryCode.isNotEmpty() && feed.countryCode !in countries
+            val doubtful = boxes.isNotEmpty() && boxes.none { it.isPlausible && covers(it) }
+            servesArea && !(feed.authType != 0 && (foreign || doubtful))
         }
 
         return matches
@@ -147,11 +149,28 @@ class FeedCatalog private constructor(
             .sortedWith(
                 compareBy<RealtimeFeed>(
                     { if (it.status == "inactive") 1 else 0 },
+                    { sizeClass(it) },
                     { if (it.authType == 0) 0 else 1 },
                     { coverageArea(it) },
                 ),
             )
             .take(limit)
+    }
+
+    /** The feed's own service area plus those of the schedule feeds it belongs to. */
+    private fun boxesOf(feed: RealtimeFeed): List<BoundingBox> =
+        listOfNotNull(feed.bbox) + feed.staticRefs.mapNotNull { staticFeeds[it]?.bbox }
+
+    /** 0 = local, 1 = regional or unknown, 2 = huge or doubtful service area. */
+    private fun sizeClass(feed: RealtimeFeed): Int {
+        val boxes = boxesOf(feed)
+        if (boxes.isEmpty()) return 1
+        val smallest = boxes.filter { it.isPlausible }.minOfOrNull { it.diagonalKm } ?: return 2
+        return when {
+            smallest <= LOCAL_KM -> 0
+            smallest <= REGIONAL_KM -> 1
+            else -> 2
+        }
     }
 
     /**
@@ -180,6 +199,8 @@ class FeedCatalog private constructor(
         const val DEFAULT_MARGIN_KM = 10.0
         const val MAX_FEEDS = 12
         private val LOCAL_BOX_TIERS_KM = doubleArrayOf(300.0, 1000.0)
+        private const val LOCAL_KM = 300.0
+        private const val REGIONAL_KM = 1500.0
 
         fun parse(reader: Reader): FeedCatalog {
             var columns: Map<String, Int>? = null

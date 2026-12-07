@@ -29,14 +29,16 @@ class FeedCatalogTest {
         "mdb-21,gtfs_rt,vp,AU,New South Wales,Sydney,Faraway Rail,True,,,,mdb-20,https://example.com/au-vp.pb,2,https://example.com/au-signup,apikey,,,-34.0,31.0,-100.0,151.0,,active,,,\r\n" +
         // Foreign feeds whose boxes happen to cover Minneapolis: one needs a key, one is open.
         "mdb-31,gtfs_rt,vp,SE,,,Nordic Bus,True,,,,,https://example.com/se-vp.pb,1,https://example.com/se,key,,,44.0,46.0,-94.0,-92.0,,active,,,\r\n" +
-        "mdb-32,gtfs_rt,vp,CA,,,Border Coaches,True,,,,,https://example.com/ca-vp.pb,0,,,,,44.5,45.5,-94.0,-92.5,,active,,,\r\n"
+        "mdb-32,gtfs_rt,vp,CA,,,Border Coaches,True,,,,,https://example.com/ca-vp.pb,0,,,,,44.5,45.5,-94.0,-92.5,,active,,,\r\n" +
+        // An open national feed whose box is stretched by a stray stop (like the Dutch aggregate).
+        "mdb-40,gtfs_rt,vp,AT,,,Lowlands Aggregate,True,,,,,https://example.com/nl-vp.pb,0,,,,,13.3,55.7,-0.13,21.05,,active,,,\r\n"
 
     private val catalog = FeedCatalog.parse(StringReader(csv))
 
     @Test
     fun keepsOnlyLiveVehicleFeeds() {
         assertEquals(
-            setOf("mdb-2", "mdb-3", "mdb-7", "mdb-8", "mdb-21", "mdb-31", "mdb-32"),
+            setOf("mdb-2", "mdb-3", "mdb-7", "mdb-8", "mdb-21", "mdb-31", "mdb-32", "mdb-40"),
             catalog.realtimeFeeds.map { it.id }.toSet(),
         )
         assertEquals(3, catalog.staticFeedCount)
@@ -44,13 +46,20 @@ class FeedCatalogTest {
 
     @Test
     fun ignoresHugeBoxesAndForeignKeyedFeeds() {
-        // Houston: only the continent-spanning Australian box covers it.
+        // Houston: only the continent-spanning Australian box covers it, and that feed needs a key.
         assertTrue(catalog.findNear(29.7604, -95.3698).isEmpty())
+        assertTrue(catalog.findNear(29.7604, -95.3698, countryHint = "AU").isEmpty())
         // Minneapolis: the local schedule feeds are American, so the Swedish keyed feed is dropped.
         // The open Canadian one stays; the app checks its vehicles are actually nearby.
         val found = catalog.findNear(44.9778, -93.2650).map { it.id }
         assertTrue("mdb-31" !in found)
         assertTrue("mdb-32" in found)
+    }
+
+    @Test
+    fun keepsOpenFeedsWithStretchedBoxes() {
+        // The app verifies open feeds against real positions, so a stretched box is no reason to drop one.
+        assertEquals(listOf("mdb-40"), catalog.findNear(52.3676, 4.9041, countryHint = "NL").map { it.id })
     }
 
     @Test
