@@ -24,7 +24,7 @@ Requires JDK 17. From the project folder:
 
 `LIVE_TESTS=1 ./gradlew testReleaseUnitTest` also checks the real catalog and a sample of live feeds.
 
-The GitHub Actions workflow in `.github/workflows/build-apk.yml` builds both APKs on every push and uploads them as a workflow artifact.
+The GitHub Actions workflow in `.github/workflows/build-apk.yml` builds both APKs on every push to its branch, uploads them as a workflow artifact, and also pushes them to a `<branch>-apk` branch. Change the branch name under `on: push` to match yours.
 
 ## Code map
 

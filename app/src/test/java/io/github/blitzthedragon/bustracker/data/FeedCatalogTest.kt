@@ -123,6 +123,11 @@ class FeedCatalogTest {
 
         val placeholder = dallas.copy(url = "https://example.com/vp?api_key=YOUR_KEY&format=pb")
         assertEquals("https://example.com/vp?api_key=k2&format=pb", placeholder.request("k2").url)
+
+        val debug = dallas.copy(authType = 0, url = "https://kttracker.com/gtfsrt/vehicles?debug")
+        assertEquals("https://kttracker.com/gtfsrt/vehicles", debug.request(null).url)
+        val debugAndMore = dallas.copy(authType = 0, url = "https://x.org/vp?agency=3&debug=true")
+        assertEquals("https://x.org/vp?agency=3", debugAndMore.request(null).url)
     }
 
     @Test

@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -57,3 +57,19 @@ jobs:
           path: out/
           if-no-files-found: warn
           retention-days: 3
+
+      # Also publish the build outputs to a branch, for tools that can use git but not
+      # the artifact storage.
+      - name: Publish APKs to a build branch
+        if: success()
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -b "${GITHUB_REF_NAME}-apk"
+          git add -A
+          git commit -q -m "APK build for ${GITHUB_SHA}"
+          git push -q -f "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "${GITHUB_REF_NAME}-apk"

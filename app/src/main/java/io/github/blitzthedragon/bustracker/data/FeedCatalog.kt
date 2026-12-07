@@ -79,6 +79,7 @@ data class RealtimeFeed(
     val needsSpecialAccess: Boolean get() = authType >= 3
 
     fun request(apiKey: String?): FeedRequest {
+        val url = withoutDebugFlag(this.url)
         val key = apiKey?.trim().orEmpty()
         if (key.isEmpty() || apiKeyParameter.isBlank()) return FeedRequest(url, PROTOBUF_HEADERS)
         return when (authType) {
@@ -103,6 +104,17 @@ data class RealtimeFeed(
         val PROTOBUF_HEADERS = mapOf(
             "Accept" to "application/x-protobuf, application/x-google-protobuf, application/octet-stream;q=0.9, */*;q=0.8",
         )
+
+        /** A few catalog URLs end in "?debug", which switches the server to a text format. */
+        fun withoutDebugFlag(url: String): String {
+            val queryStart = url.indexOf('?')
+            if (queryStart < 0) return url
+            val params = url.substring(queryStart + 1).split('&').filter {
+                it.isNotEmpty() && !it.substringBefore('=').equals("debug", ignoreCase = true)
+            }
+            val base = url.substring(0, queryStart)
+            return if (params.isEmpty()) base else base + "?" + params.joinToString("&")
+        }
     }
 }
 
