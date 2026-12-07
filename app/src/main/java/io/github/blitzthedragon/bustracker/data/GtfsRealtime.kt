@@ -1,5 +1,8 @@
 package io.github.blitzthedragon.bustracker.data
 
+import java.io.IOException
+import java.util.zip.GZIPInputStream
+
 class ProtoException(message: String) : Exception(message)
 
 /**
@@ -156,7 +159,18 @@ object GtfsRealtime {
     private const val FIXED32 = ProtoReader.WIRE_FIXED32
     private const val FIXED64 = ProtoReader.WIRE_FIXED64
 
-    fun parse(bytes: ByteArray): FeedSnapshot {
+    fun parse(data: ByteArray): FeedSnapshot {
+        if (data.isEmpty()) throw ProtoException("empty response")
+        // Some servers send a gzipped file without saying so in the headers.
+        val bytes = if (data.size > 2 && data[0] == 0x1f.toByte() && data[1] == 0x8b.toByte()) {
+            try {
+                GZIPInputStream(data.inputStream()).use { it.readBytes() }
+            } catch (e: IOException) {
+                throw ProtoException("corrupt gzip data")
+            }
+        } else {
+            data
+        }
         if (bytes.isEmpty()) throw ProtoException("empty response")
         val first = bytes[0].toInt() and 0xFF
         if (first == '<'.code || first == '{'.code || first == '['.code) {

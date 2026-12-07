@@ -39,6 +39,7 @@ class LiveDataTest {
         "London" to (51.5074 to -0.1278),
         "Amsterdam" to (52.3676 to 4.9041),
         "Helsinki" to (60.1699 to 24.9384),
+        "Stockholm" to (59.3293 to 18.0686),
         "Sydney" to (-33.8688 to 151.2093),
     )
 
@@ -64,6 +65,22 @@ class LiveDataTest {
                 "withRefs=${feeds.count { it.staticRefs.isNotEmpty() }}), ${catalog.staticFeedCount} schedule feeds",
         )
         assertTrue("catalog should list vehicle position feeds", feeds.size > 50)
+
+        // Service-area sizes of feeds seen in earlier runs, to tune the plausibility limits.
+        for (id in listOf("mdb-1646", "mdb-2951", "mdb-3687", "mdb-3077", "tld-5865-vp", "mdb-2703", "mdb-2693")) {
+            val feed = feeds.firstOrNull { it.id == id } ?: continue
+            val box = feed.bbox
+            println(
+                "LIVE BOX $id ${feed.displayName} [${feed.countryCode}]: " +
+                    if (box == null) "no box" else "lat ${box.minLat}..${box.maxLat} lon ${box.minLon}..${box.maxLon} " +
+                        "diag ${Math.round(box.diagonalKm)} km plausible=${box.isPlausible}",
+            )
+        }
+        for ((name, hint) in listOf("London" to "GB", "Amsterdam" to "NL", "Stockholm" to "SE")) {
+            val point = places.firstOrNull { it.first == name }?.second ?: continue
+            val found = catalog.findNear(point.first, point.second, countryHint = hint)
+            println("LIVE HINT $name ($hint): " + found.joinToString(" | ") { "${it.displayName} [auth=${it.authType}]" })
+        }
 
         // Same rule as the app: a feed is shown only if a vehicle is within 60 km of the chosen spot.
         val deadline = System.currentTimeMillis() + 5 * 60_000

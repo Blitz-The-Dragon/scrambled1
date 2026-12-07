@@ -112,6 +112,15 @@ class GtfsRealtimeTest {
     }
 
     @Test
+    fun readsGzippedFeedsSentWithoutHeaders() {
+        val zipped = ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(zipped).use { it.write(sampleFeed()) }
+        val snapshot = GtfsRealtime.parse(zipped.toByteArray())
+        assertEquals(1, snapshot.vehicles.size)
+        assertEquals("22", snapshot.vehicles.single().routeId)
+    }
+
+    @Test
     fun emptyFeedHasNoVehicles() {
         val snapshot = GtfsRealtime.parse(Pb().message(1, Pb().string(1, "2.0")).toByteArray())
         assertTrue(snapshot.vehicles.isEmpty())

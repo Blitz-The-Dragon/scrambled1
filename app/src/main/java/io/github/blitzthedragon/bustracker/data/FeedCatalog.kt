@@ -39,8 +39,8 @@ data class BoundingBox(
 
     private companion object {
         const val KM_PER_DEGREE = 111.0
-        const val MAX_LON_SPAN = 40.0
-        const val MAX_DIAGONAL_KM = 1500.0
+        const val MAX_LON_SPAN = 60.0
+        const val MAX_DIAGONAL_KM = 4000.0
     }
 }
 
@@ -112,10 +112,16 @@ class FeedCatalog private constructor(
 
     val staticFeedCount: Int get() = staticFeeds.size
 
-    /** Realtime vehicle feeds that serve the given point, most local and easiest to use first. */
+    /**
+     * Realtime vehicle feeds that may serve the given point, most local and easiest to use
+     * first. Open feeds are checked against real vehicle positions by the app afterwards; feeds
+     * that need a key can't be checked, so those from another country are left out. Pass the
+     * point's country code as [countryHint] when it is known.
+     */
     fun findNear(
         lat: Double,
         lon: Double,
+        countryHint: String? = null,
         marginKm: Double = DEFAULT_MARGIN_KM,
         limit: Int = MAX_FEEDS,
     ): List<RealtimeFeed> {
@@ -124,13 +130,16 @@ class FeedCatalog private constructor(
         val nearbyStatic = staticFeeds.values.filter { covers(it.bbox) }
         val nearbyIds = nearbyStatic.mapTo(HashSet()) { it.id }
         val nearbyProviders = nearbyStatic.mapNotNullTo(HashSet()) { normalize(it.provider).ifEmpty { null } }
-        val countries = localCountries(nearbyStatic)
+        val hint = countryHint?.trim()?.uppercase().orEmpty()
+        val countries = if (hint.isNotEmpty()) setOf(hint) else localCountries(nearbyStatic)
 
         val matches = realtimeFeeds.filter { feed ->
             val servesArea = covers(feed.bbox) ||
                 feed.staticRefs.any { it in nearbyIds } ||
                 (feed.bbox == null && feed.staticRefs.isEmpty() && normalize(feed.provider) in nearbyProviders)
-            servesArea && (countries.isEmpty() || feed.countryCode.isEmpty() || feed.countryCode in countries)
+            val foreignWithKey = feed.authType != 0 && countries.isNotEmpty() &&
+                feed.countryCode.isNotEmpty() && feed.countryCode !in countries
+            servesArea && !foreignWithKey
         }
 
         return matches

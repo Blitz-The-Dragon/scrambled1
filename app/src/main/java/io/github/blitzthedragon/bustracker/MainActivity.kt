@@ -53,6 +53,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
@@ -408,12 +409,16 @@ class MainActivity : AppCompatActivity() {
         updateVehicles()
         discoveryJob = lifecycleScope.launch {
             setStatus(getString(R.string.status_finding_feeds), busy = true)
+            val country = async(Dispatchers.IO) { countryCodeAt(point) }
             val loaded = loadCatalog()
             if (loaded == null) {
                 setStatus(getString(R.string.status_catalog_failed), busy = false)
                 return@launch
             }
-            val found = withContext(Dispatchers.Default) { loaded.findNear(point.latitude, point.longitude) }
+            val countryHint = withTimeoutOrNull(COUNTRY_LOOKUP_TIMEOUT_MS) { country.await() }
+            val found = withContext(Dispatchers.Default) {
+                loaded.findNear(point.latitude, point.longitude, countryHint)
+            }
             feeds = found
             for (feed in found) feedStates[feed.id] = initialState(feed)
             if (found.isEmpty()) {
@@ -422,6 +427,18 @@ class MainActivity : AppCompatActivity() {
                 setStatus(resources.getQuantityString(R.plurals.status_found_feeds, found.size, found.size), busy = true)
                 if (inForeground) startRefreshLoop()
             }
+        }
+    }
+
+    /** Country of the chosen spot from the phone's geocoder, when it has one. Blocking. */
+    private fun countryCodeAt(point: GeoPoint): String? {
+        if (!Geocoder.isPresent()) return null
+        return try {
+            @Suppress("DEPRECATION")
+            val address = Geocoder(this, Locale.US).getFromLocation(point.latitude, point.longitude, 1)?.firstOrNull()
+            address?.countryCode
+        } catch (e: Exception) {
+            null
         }
     }
 
@@ -795,6 +812,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEEP_AFTER_FAILURE_MS = 2 * 60_000L
         private const val STALE_AFTER_SECONDS = 30L * 60
         private const val NEARBY_KM = 60.0
+        private const val COUNTRY_LOOKUP_TIMEOUT_MS = 4_000L
         private const val LOCATE_TIMEOUT_MS = 20_000L
         private const val RECENT_FIX_MS = 15 * 60_000L
         private const val AREA_ZOOM = 13.5
