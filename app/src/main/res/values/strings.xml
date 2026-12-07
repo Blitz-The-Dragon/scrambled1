@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bus Tracker</string>
+
+    <string name="search_hint">Search a city or address</string>
+    <string name="feeds_button">Live feeds near here</string>
+    <string name="refresh_button">Refresh</string>
+    <string name="locate_button">My location</string>
+    <string name="close">Close</string>
+    <string name="area_marker">Search area</string>
+
+    <string name="status_welcome">Tap ◎ to find buses near you, search a place, or long-press the map</string>
+    <string name="status_welcome_denied">Location is off. Search a place or long-press the map to pick an area</string>
+    <string name="status_locating">Finding your location…</string>
+    <string name="status_no_fix">Couldn\'t get your location. Search a place or long-press the map instead</string>
+    <string name="status_finding_feeds">Looking for live bus feeds here…</string>
+    <string name="status_catalog_failed">Couldn\'t load the list of transit feeds. Check your connection and tap refresh</string>
+    <string name="status_no_feeds">No live bus feeds are listed for this area yet</string>
+    <string name="status_searching">Searching for “%s”…</string>
+    <string name="status_not_found">Couldn\'t find “%s”</string>
+    <string name="status_all_need_key">The feeds here need a free API key. Tap the list button to add one</string>
+    <string name="status_feeds_down">Live feeds here aren\'t responding right now</string>
+    <string name="updated_at">updated %s</string>
+
+    <plurals name="status_found_feeds">
+        <item quantity="one">Found %d live feed, loading buses…</item>
+        <item quantity="other">Found %d live feeds, loading buses…</item>
+    </plurals>
+    <plurals name="vehicles_count">
+        <item quantity="one">%d vehicle</item>
+        <item quantity="other">%d vehicles</item>
+    </plurals>
+    <plurals name="live_feeds_count">
+        <item quantity="one">%d feed</item>
+        <item quantity="other">%d feeds</item>
+    </plurals>
+    <plurals name="feeds_need_key">
+        <item quantity="one">%d needs a key</item>
+        <item quantity="other">%d need keys</item>
+    </plurals>
+
+    <string name="feeds_title">Live feeds near here</string>
+    <string name="feeds_pick_area">Pick an area first: tap ◎, search, or long-press the map.</string>
+    <string name="feeds_none_here">The Mobility Database doesn\'t list any live vehicle feeds for this area yet.</string>
+    <plurals name="feed_live">
+        <item quantity="one">Live · %d vehicle</item>
+        <item quantity="other">Live · %d vehicles</item>
+    </plurals>
+    <string name="feed_loading">Loading…</string>
+    <string name="feed_needs_key">Needs a free API key (tap to add)</string>
+    <string name="feed_special_access">Needs special access from the agency</string>
+    <string name="feed_special_access_detail">This agency requires a sign-up the app can\'t do for you. Their website explains how to get access.</string>
+    <string name="feed_failed">Not working: %s</string>
+    <string name="feed_bad_key">the API key was rejected</string>
+    <string name="feed_denied">access denied (HTTP %d)</string>
+    <string name="feed_unreadable">the data couldn\'t be read</string>
+    <string name="feed_source">Feed address:\n%s</string>
+    <string name="open_website">Website</string>
+
+    <string name="api_key_hint">API key</string>
+    <string name="api_key_message">This agency gives out free API keys. Get one from their developer page, then paste it here.</string>
+    <string name="save">Save</string>
+    <string name="get_key">Get a key</string>
+
+    <string name="info_route">Route %s</string>
+    <string name="info_vehicle_only">Vehicle</string>
+    <string name="info_vehicle">Vehicle %s</string>
+    <string name="info_heading">heading %s</string>
+    <string name="info_updated">Position from %s</string>
+    <string name="age_now">just now</string>
+    <string name="age_seconds">%d s ago</string>
+    <string name="age_minutes">%d min ago</string>
+    <string name="age_hours">%d h ago</string>
+</resources>

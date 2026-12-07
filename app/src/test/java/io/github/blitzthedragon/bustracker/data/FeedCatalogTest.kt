@@ -1,0 +1,88 @@
+package io.github.blitzthedragon.bustracker.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.StringReader
+
+class FeedCatalogTest {
+
+    private val header = "id,data_type,entity_type,location.country_code,location.subdivision_name,location.municipality," +
+        "provider,is_official,name,note,feed_contact_email,static_reference,urls.direct_download," +
+        "urls.authentication_type,urls.authentication_info,urls.api_key_parameter_name,urls.latest,urls.license," +
+        "location.bounding_box.minimum_latitude,location.bounding_box.maximum_latitude," +
+        "location.bounding_box.minimum_longitude,location.bounding_box.maximum_longitude," +
+        "location.bounding_box.extracted_on,status,features,redirect.id,redirect.comment"
+
+    // Minneapolis-area schedule feed, Dallas-area schedule feed and several realtime feeds.
+    private val csv = "﻿" + header + "\r\n" +
+        "mdb-1,gtfs,,US,Minnesota,Minneapolis,Metro Transit,True,,,,,https://example.com/mt.zip,0,,,,,44.7,45.2,-93.6,-92.9,2025-01-01 00:00:00+00:00,active,,,\r\n" +
+        "mdb-2,gtfs_rt,tu|vp,US,Minnesota,Minneapolis,Metro Transit,True,,,,mdb-1,https://example.com/mt-vp.pb,0,,,,,44.7,45.2,-93.6,-92.9,,active,,,\r\n" +
+        "mdb-3,gtfs_rt,vp,,,,Metro Transit,,,\"Note with a comma, and\na line break\",,,https://example.com/mt-other.pb,,,,,,,,,,,,,,\r\n" +
+        "mdb-4,gtfs_rt,tu,US,Minnesota,Minneapolis,Metro Transit,True,,,,mdb-1,https://example.com/mt-tu.pb,0,,,,,44.7,45.2,-93.6,-92.9,,active,,,\r\n" +
+        "mdb-5,gtfs_rt,vp,US,Minnesota,Minneapolis,Old Transit,True,,,,mdb-1,https://example.com/old.pb,0,,,,,,,,,,deprecated,,mdb-2,\r\n" +
+        "mdb-6,gtfs,,US,Texas,Dallas,Far Away Bus,True,,,,,https://example.com/dallas.zip,0,,,,,32.5,33.1,-97.1,-96.5,,active,,,\r\n" +
+        "mdb-7,gtfs_rt,vp,US,Texas,Dallas,Far Away Bus,True,Vehicles,,,mdb-6,https://example.com/dallas.pb,1,https://example.com/signup,api_key,,,32.5,33.1,-97.1,-96.5,,active,,,\r\n" +
+        "mdb-8,gtfs_rt,vp,US,,,Two City Coaches,True,,,,mdb-1|mdb-6,http://example.com/coaches.pb,0,,,,,,,,,,,,,\r\n"
+
+    private val catalog = FeedCatalog.parse(StringReader(csv))
+
+    @Test
+    fun keepsOnlyLiveVehicleFeeds() {
+        assertEquals(setOf("mdb-2", "mdb-3", "mdb-7", "mdb-8"), catalog.realtimeFeeds.map { it.id }.toSet())
+        assertEquals(2, catalog.staticFeedCount)
+    }
+
+    @Test
+    fun findsFeedsAroundMinneapolis() {
+        val found = catalog.findNear(44.9778, -93.2650).map { it.id }
+        assertEquals(setOf("mdb-2", "mdb-3", "mdb-8"), found.toSet())
+    }
+
+    @Test
+    fun findsFeedsAroundDallasWithOpenFeedsFirst() {
+        val found = catalog.findNear(32.7767, -96.7970).map { it.id }
+        assertEquals(listOf("mdb-8", "mdb-7"), found)
+    }
+
+    @Test
+    fun marginReachesJustOutsideTheBox() {
+        // About 5 km north of the Minneapolis box.
+        assertTrue(catalog.findNear(45.245, -93.2).any { it.id == "mdb-2" })
+        assertTrue(catalog.findNear(46.5, -93.2).isEmpty())
+    }
+
+    @Test
+    fun findsNothingFarAway() {
+        assertTrue(catalog.findNear(-33.8688, 151.2093).isEmpty())
+    }
+
+    @Test
+    fun buildsKeyedRequests() {
+        val dallas = catalog.realtimeFeeds.first { it.id == "mdb-7" }
+        assertTrue(dallas.needsApiKey)
+        assertEquals("Far Away Bus · Vehicles", dallas.displayName)
+        assertEquals("https://example.com/dallas.pb?api_key=abc+123", dallas.request("abc 123").url)
+        assertEquals("https://example.com/dallas.pb", dallas.request(null).url)
+
+        val header = dallas.copy(authType = 2, apiKeyParameter = "x-api-key")
+        assertEquals(mapOf("x-api-key" to "k1"), header.request("k1").headers)
+
+        val placeholder = dallas.copy(url = "https://example.com/vp?api_key=YOUR_KEY&format=pb")
+        assertEquals("https://example.com/vp?api_key=k2&format=pb", placeholder.request("k2").url)
+    }
+
+    @Test
+    fun formatsBadgesAndDirections() {
+        assertEquals("B44", Format.routeBadge("MTA NYCT_B44"))
+        assertEquals("22", Format.routeBadge("CTA:22"))
+        assertEquals("Blue…", Format.routeBadge("Blue Line"))
+        assertEquals("", Format.routeBadge(""))
+        assertEquals("N", Format.compass(0f))
+        assertEquals("NE", Format.compass(44f))
+        assertEquals("N", Format.compass(359f))
+        assertEquals("W", Format.compass(-90f))
+        assertEquals("18 mph", Format.speed(8f, miles = true))
+        assertEquals("29 km/h", Format.speed(8f, miles = false))
+    }
+}

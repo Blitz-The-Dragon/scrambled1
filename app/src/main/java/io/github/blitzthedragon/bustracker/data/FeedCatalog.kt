@@ -1,0 +1,209 @@
+package io.github.blitzthedragon.bustracker.data
+
+import java.io.Reader
+import java.net.URLEncoder
+import kotlin.math.cos
+import kotlin.math.max
+
+data class BoundingBox(
+    val minLat: Double,
+    val maxLat: Double,
+    val minLon: Double,
+    val maxLon: Double,
+) {
+    val isValid: Boolean
+        get() = minLat <= maxLat && minLon <= maxLon &&
+            minLat >= -90.0 && maxLat <= 90.0 && minLon >= -180.0 && maxLon <= 180.0
+
+    /** Rough size in square degrees, used to list local feeds ahead of regional ones. */
+    val area: Double
+        get() = (maxLat - minLat) * (maxLon - minLon)
+
+    /** True when the point is inside the box grown by [marginKm] on every side. */
+    fun contains(lat: Double, lon: Double, marginKm: Double = 0.0): Boolean {
+        val dLat = marginKm / KM_PER_DEGREE
+        val dLon = marginKm / (KM_PER_DEGREE * max(cos(Math.toRadians(lat)), 0.05))
+        return lat >= minLat - dLat && lat <= maxLat + dLat &&
+            lon >= minLon - dLon && lon <= maxLon + dLon
+    }
+
+    private companion object {
+        const val KM_PER_DEGREE = 111.0
+    }
+}
+
+data class FeedRequest(val url: String, val headers: Map<String, String>)
+
+/** A GTFS-Realtime feed from the Mobility Database that publishes vehicle positions. */
+data class RealtimeFeed(
+    val id: String,
+    val provider: String,
+    val name: String,
+    val url: String,
+    /** 0 = open, 1 = API key in the URL, 2 = API key in a header, 3 = other sign-up. */
+    val authType: Int,
+    val authInfoUrl: String,
+    val apiKeyParameter: String,
+    val staticRefs: List<String>,
+    val bbox: BoundingBox?,
+    val status: String,
+    val municipality: String,
+    val subdivision: String,
+    val countryCode: String,
+    val licenseUrl: String,
+) {
+    val displayName: String
+        get() = when {
+            name.isBlank() -> provider.ifBlank { id }
+            provider.isBlank() -> name
+            provider.contains(name, ignoreCase = true) -> provider
+            else -> "$provider · $name"
+        }
+
+    /** The feed needs a key that can be pasted into the app. */
+    val needsApiKey: Boolean get() = authType == 1 || authType == 2
+
+    /** The feed needs some other kind of access the app can't set up. */
+    val needsSpecialAccess: Boolean get() = authType >= 3
+
+    fun request(apiKey: String?): FeedRequest {
+        val key = apiKey?.trim().orEmpty()
+        if (key.isEmpty() || apiKeyParameter.isBlank()) return FeedRequest(url, emptyMap())
+        return when (authType) {
+            1 -> {
+                val encodedKey = URLEncoder.encode(key, "UTF-8")
+                val existing = Regex("([?&]" + Regex.escape(apiKeyParameter) + "=)[^&#]*")
+                val withKey = if (existing.containsMatchIn(url)) {
+                    existing.replace(url) { it.groupValues[1] + encodedKey }
+                } else {
+                    val separator = if (url.contains('?')) "&" else "?"
+                    url + separator + URLEncoder.encode(apiKeyParameter, "UTF-8") + "=" + encodedKey
+                }
+                FeedRequest(withKey, emptyMap())
+            }
+            2 -> FeedRequest(url, mapOf(apiKeyParameter to key))
+            else -> FeedRequest(url, emptyMap())
+        }
+    }
+}
+
+/**
+ * The Mobility Database catalog (feeds_v2.csv), reduced to what the app needs:
+ * realtime vehicle-position feeds, plus the bounding boxes of the schedule feeds
+ * they belong to so they can be matched to a location.
+ */
+class FeedCatalog private constructor(
+    val realtimeFeeds: List<RealtimeFeed>,
+    private val staticFeeds: Map<String, StaticFeed>,
+) {
+    private class StaticFeed(val id: String, val provider: String, val bbox: BoundingBox?)
+
+    val staticFeedCount: Int get() = staticFeeds.size
+
+    /** Realtime vehicle feeds that serve the given point, most local and easiest to use first. */
+    fun findNear(
+        lat: Double,
+        lon: Double,
+        marginKm: Double = DEFAULT_MARGIN_KM,
+        limit: Int = MAX_FEEDS,
+    ): List<RealtimeFeed> {
+        val nearbyStatic = staticFeeds.values.filter { it.bbox?.contains(lat, lon, marginKm) == true }
+        val nearbyIds = nearbyStatic.mapTo(HashSet()) { it.id }
+        val nearbyProviders = nearbyStatic.mapNotNullTo(HashSet()) { normalize(it.provider).ifEmpty { null } }
+
+        val matches = realtimeFeeds.filter { feed ->
+            feed.bbox?.contains(lat, lon, marginKm) == true ||
+                feed.staticRefs.any { it in nearbyIds } ||
+                (feed.bbox == null && feed.staticRefs.isEmpty() && normalize(feed.provider) in nearbyProviders)
+        }
+
+        return matches
+            .distinctBy { normalizeUrl(it.url) }
+            .sortedWith(
+                compareBy<RealtimeFeed>(
+                    { if (it.status == "inactive") 1 else 0 },
+                    { if (it.authType == 0) 0 else 1 },
+                    { coverageArea(it) },
+                ),
+            )
+            .take(limit)
+    }
+
+    private fun coverageArea(feed: RealtimeFeed): Double {
+        val own = feed.bbox?.area
+        val referenced = feed.staticRefs.mapNotNull { staticFeeds[it]?.bbox?.area }.minOrNull()
+        return listOfNotNull(own, referenced).minOrNull() ?: Double.MAX_VALUE
+    }
+
+    companion object {
+        const val CATALOG_URL = "https://files.mobilitydatabase.org/feeds_v2.csv"
+        const val DEFAULT_MARGIN_KM = 10.0
+        const val MAX_FEEDS = 12
+
+        fun parse(reader: Reader): FeedCatalog {
+            var columns: Map<String, Int>? = null
+            val realtime = ArrayList<RealtimeFeed>()
+            val statics = HashMap<String, StaticFeed>()
+
+            Csv.read(reader) { row ->
+                val cols = columns
+                if (cols == null) {
+                    columns = row.withIndex().associate { (i, name) -> name.trim().removePrefix("﻿") to i }
+                    return@read
+                }
+
+                fun get(name: String): String = cols[name]?.let { row.getOrNull(it) }?.trim().orEmpty()
+
+                fun bbox(): BoundingBox? {
+                    val minLat = get("location.bounding_box.minimum_latitude").toDoubleOrNull() ?: return null
+                    val maxLat = get("location.bounding_box.maximum_latitude").toDoubleOrNull() ?: return null
+                    val minLon = get("location.bounding_box.minimum_longitude").toDoubleOrNull() ?: return null
+                    val maxLon = get("location.bounding_box.maximum_longitude").toDoubleOrNull() ?: return null
+                    return BoundingBox(minLat, maxLat, minLon, maxLon).takeIf { it.isValid }
+                }
+
+                val id = get("id").ifEmpty { get("mdb_source_id") }
+                if (id.isEmpty()) return@read
+
+                when (get("data_type").lowercase()) {
+                    "gtfs" -> {
+                        statics[id] = StaticFeed(id, get("provider"), bbox())
+                    }
+
+                    "gtfs_rt", "gtfs-rt" -> {
+                        val entityTypes = get("entity_type").lowercase().split('|', ',', ' ').map { it.trim() }
+                        if ("vp" !in entityTypes) return@read
+                        val status = get("status").lowercase()
+                        if (status == "deprecated") return@read
+                        val url = get("urls.direct_download").ifEmpty { get("urls.direct_download_url") }
+                        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+                            return@read
+                        }
+                        realtime += RealtimeFeed(
+                            id = id,
+                            provider = get("provider"),
+                            name = get("name"),
+                            url = url,
+                            authType = get("urls.authentication_type").toDoubleOrNull()?.toInt() ?: 0,
+                            authInfoUrl = get("urls.authentication_info").ifEmpty { get("urls.authentication_info_url") },
+                            apiKeyParameter = get("urls.api_key_parameter_name"),
+                            staticRefs = get("static_reference").split('|').map { it.trim() }.filter { it.isNotEmpty() },
+                            bbox = bbox(),
+                            status = status,
+                            municipality = get("location.municipality"),
+                            subdivision = get("location.subdivision_name"),
+                            countryCode = get("location.country_code"),
+                            licenseUrl = get("urls.license").ifEmpty { get("urls.license_url") },
+                        )
+                    }
+                }
+            }
+            return FeedCatalog(realtime, statics)
+        }
+
+        private fun normalize(text: String): String = text.lowercase().filter { it.isLetterOrDigit() }
+
+        private fun normalizeUrl(url: String): String =
+            url.trim().lowercase().removePrefix("https://").removePrefix("http://").trimEnd('/')
+    }
+}
