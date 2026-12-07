@@ -65,31 +65,30 @@ class LiveDataTest {
         )
         assertTrue("catalog should list vehicle position feeds", feeds.size > 50)
 
-        val toFetch = mutableListOf<Pair<String, RealtimeFeed>>()
+        // Same rule as the app: a feed is shown only if a vehicle is within 60 km of the chosen spot.
+        val deadline = System.currentTimeMillis() + 5 * 60_000
         for ((name, point) in places) {
             val found = catalog.findNear(point.first, point.second)
             println("LIVE AREA $name: ${found.size} -> " + found.joinToString(" | ") { "${it.displayName} [${it.id} auth=${it.authType} ${it.status}]" })
-            found.firstOrNull { it.authType == 0 }?.let { toFetch += name to it }
-        }
-
-        for ((name, feed) in toFetch.take(16)) {
-            val t0 = System.currentTimeMillis()
-            try {
-                val data = Http.get(feed.url)
-                val snapshot = GtfsRealtime.parse(data)
-                val nowSec = System.currentTimeMillis() / 1000
-                val ages = snapshot.vehicles.filter { it.timestamp > 0 }.map { nowSec - it.timestamp }.sorted()
-                val medianAge = if (ages.isEmpty()) "n/a" else "${ages[ages.size / 2]}s"
-                println(
-                    "LIVE FETCH $name / ${feed.displayName}: ${data.size} bytes, ${snapshot.entityCount} entities, " +
-                        "${snapshot.vehicles.size} vehicles, median age $medianAge, " +
-                        "withRoute=${snapshot.vehicles.count { it.routeId.isNotEmpty() }}, " +
-                        "withBearing=${snapshot.vehicles.count { !it.bearing.isNaN() }}, " +
-                        "${System.currentTimeMillis() - t0} ms; sample=${snapshot.vehicles.take(2)}",
-                )
-            } catch (e: Exception) {
-                println("LIVE FETCH $name / ${feed.displayName}: FAILED ${e.javaClass.simpleName}: ${e.message} (${feed.url})")
+            val checks = mutableListOf<String>()
+            for (feed in found.filter { it.authType == 0 }.take(4)) {
+                if (System.currentTimeMillis() > deadline) break
+                checks += try {
+                    val snapshot = GtfsRealtime.parse(Http.get(feed.url))
+                    val nearest = Geo.nearestKm(point.first, point.second, snapshot.vehicles)
+                    val verdict = when {
+                        nearest == null -> "no vehicles right now"
+                        nearest <= 60.0 -> "SHOWN"
+                        else -> "hidden, runs elsewhere"
+                    }
+                    "${feed.displayName}: ${snapshot.vehicles.size} vehicles " +
+                        "(${snapshot.vehicles.count { it.routeId.isNotEmpty() }} with route), " +
+                        "nearest ${nearest?.let { Math.round(it) }} km -> $verdict"
+                } catch (e: Exception) {
+                    "${feed.displayName}: FAILED ${e.javaClass.simpleName}: ${e.message}"
+                }
             }
+            if (checks.isNotEmpty()) println("LIVE CHECK $name: " + checks.joinToString(" | "))
         }
 
         for (url in listOf(

@@ -23,14 +23,39 @@ class FeedCatalogTest {
         "mdb-5,gtfs_rt,vp,US,Minnesota,Minneapolis,Old Transit,True,,,,mdb-1,https://example.com/old.pb,0,,,,,,,,,,deprecated,,mdb-2,\r\n" +
         "mdb-6,gtfs,,US,Texas,Dallas,Far Away Bus,True,,,,,https://example.com/dallas.zip,0,,,,,32.5,33.1,-97.1,-96.5,,active,,,\r\n" +
         "mdb-7,gtfs_rt,vp,US,Texas,Dallas,Far Away Bus,True,Vehicles,,,mdb-6,https://example.com/dallas.pb,1,https://example.com/signup,api_key,,,32.5,33.1,-97.1,-96.5,,active,,,\r\n" +
-        "mdb-8,gtfs_rt,vp,US,,,Two City Coaches,True,,,,mdb-1|mdb-6,http://example.com/coaches.pb,0,,,,,,,,,,,,,\r\n"
+        "mdb-8,gtfs_rt,vp,US,,,Two City Coaches,True,,,,mdb-1|mdb-6,http://example.com/coaches.pb,0,,,,,,,,,,,,,\r\n" +
+        // A feed with a stray stop on another continent, so its box spans half the planet.
+        "mdb-20,gtfs,,AU,New South Wales,Sydney,Faraway Rail,True,,,,,https://example.com/au.zip,0,,,,,-34.0,31.0,-100.0,151.0,,active,,,\r\n" +
+        "mdb-21,gtfs_rt,vp,AU,New South Wales,Sydney,Faraway Rail,True,,,,mdb-20,https://example.com/au-vp.pb,2,https://example.com/au-signup,apikey,,,-34.0,31.0,-100.0,151.0,,active,,,\r\n" +
+        // A foreign feed whose box happens to cover Minneapolis.
+        "mdb-31,gtfs_rt,vp,SE,,,Nordic Bus,True,,,,,https://example.com/se-vp.pb,0,,,,,44.0,46.0,-94.0,-92.0,,active,,,\r\n"
 
     private val catalog = FeedCatalog.parse(StringReader(csv))
 
     @Test
     fun keepsOnlyLiveVehicleFeeds() {
-        assertEquals(setOf("mdb-2", "mdb-3", "mdb-7", "mdb-8"), catalog.realtimeFeeds.map { it.id }.toSet())
-        assertEquals(2, catalog.staticFeedCount)
+        assertEquals(
+            setOf("mdb-2", "mdb-3", "mdb-7", "mdb-8", "mdb-21", "mdb-31"),
+            catalog.realtimeFeeds.map { it.id }.toSet(),
+        )
+        assertEquals(3, catalog.staticFeedCount)
+    }
+
+    @Test
+    fun ignoresHugeBoxesAndForeignFeeds() {
+        // Houston: only the continent-spanning Australian box covers it.
+        assertTrue(catalog.findNear(29.7604, -95.3698).isEmpty())
+        // Minneapolis: the Swedish feed's box covers the city, but the local schedule feeds are American.
+        assertTrue(catalog.findNear(44.9778, -93.2650).none { it.id == "mdb-31" })
+    }
+
+    @Test
+    fun measuresDistances() {
+        assertEquals(131.0, Geo.distanceKm(41.8781, -87.6298, 43.0389, -87.9065), 2.0)
+        assertTrue(BoundingBox(44.7, 45.2, -93.6, -92.9).isPlausible)
+        assertTrue(!BoundingBox(-34.0, 31.0, -100.0, 151.0).isPlausible)
+        assertEquals("81 mi", Format.distance(130, miles = true))
+        assertEquals("130 km", Format.distance(130, miles = false))
     }
 
     @Test

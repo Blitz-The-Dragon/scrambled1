@@ -20,6 +20,7 @@
     <string name="status_not_found">Couldn\'t find “%s”</string>
     <string name="status_all_need_key">The feeds here need a free API key. Tap the list button to add one</string>
     <string name="status_feeds_down">Live feeds here aren\'t responding right now</string>
+    <string name="status_none_nearby">No live bus feeds cover this spot. The ones listed for the region run elsewhere</string>
     <string name="updated_at">updated %s</string>
 
     <plurals name="status_found_feeds">
@@ -51,6 +52,7 @@
     <string name="feed_special_access">Needs special access from the agency</string>
     <string name="feed_special_access_detail">This agency requires a sign-up the app can\'t do for you. Their website explains how to get access.</string>
     <string name="feed_failed">Not working: %s</string>
+    <string name="feed_far_away">Runs elsewhere (nearest vehicle %s away)</string>
     <string name="feed_bad_key">the API key was rejected</string>
     <string name="feed_denied">access denied (HTTP %d)</string>
     <string name="feed_unreadable">the data couldn\'t be read</string>

@@ -18,6 +18,9 @@ object Format {
     fun speed(metresPerSecond: Float, miles: Boolean = usesMiles()): String =
         if (miles) "${Math.round(metresPerSecond * 2.23694f)} mph" else "${Math.round(metresPerSecond * 3.6f)} km/h"
 
+    fun distance(km: Int, miles: Boolean = usesMiles()): String =
+        if (miles) "${Math.round(km * 0.621371)} mi" else "$km km"
+
     /** Short route badge text: "MTA NYCT_B44" -> "B44", "CTA:22" -> "22". */
     fun routeBadge(routeId: String): String {
         var text = routeId.trim()

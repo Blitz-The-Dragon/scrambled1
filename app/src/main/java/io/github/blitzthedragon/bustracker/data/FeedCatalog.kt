@@ -19,6 +19,16 @@ data class BoundingBox(
     val area: Double
         get() = (maxLat - minLat) * (maxLon - minLon)
 
+    val diagonalKm: Double
+        get() = Geo.distanceKm(minLat, minLon, maxLat, maxLon)
+
+    /**
+     * Some feeds contain a stray stop on the wrong continent, which stretches their box
+     * across half the planet. Boxes that big say nothing useful about where a feed runs.
+     */
+    val isPlausible: Boolean
+        get() = maxLon - minLon <= MAX_LON_SPAN && diagonalKm <= MAX_DIAGONAL_KM
+
     /** True when the point is inside the box grown by [marginKm] on every side. */
     fun contains(lat: Double, lon: Double, marginKm: Double = 0.0): Boolean {
         val dLat = marginKm / KM_PER_DEGREE
@@ -29,6 +39,8 @@ data class BoundingBox(
 
     private companion object {
         const val KM_PER_DEGREE = 111.0
+        const val MAX_LON_SPAN = 40.0
+        const val MAX_DIAGONAL_KM = 1500.0
     }
 }
 
@@ -96,7 +108,7 @@ class FeedCatalog private constructor(
     val realtimeFeeds: List<RealtimeFeed>,
     private val staticFeeds: Map<String, StaticFeed>,
 ) {
-    private class StaticFeed(val id: String, val provider: String, val bbox: BoundingBox?)
+    private class StaticFeed(val id: String, val provider: String, val country: String, val bbox: BoundingBox?)
 
     val staticFeedCount: Int get() = staticFeeds.size
 
@@ -107,14 +119,18 @@ class FeedCatalog private constructor(
         marginKm: Double = DEFAULT_MARGIN_KM,
         limit: Int = MAX_FEEDS,
     ): List<RealtimeFeed> {
-        val nearbyStatic = staticFeeds.values.filter { it.bbox?.contains(lat, lon, marginKm) == true }
+        fun covers(box: BoundingBox?) = box != null && box.isPlausible && box.contains(lat, lon, marginKm)
+
+        val nearbyStatic = staticFeeds.values.filter { covers(it.bbox) }
         val nearbyIds = nearbyStatic.mapTo(HashSet()) { it.id }
         val nearbyProviders = nearbyStatic.mapNotNullTo(HashSet()) { normalize(it.provider).ifEmpty { null } }
+        val countries = localCountries(nearbyStatic)
 
         val matches = realtimeFeeds.filter { feed ->
-            feed.bbox?.contains(lat, lon, marginKm) == true ||
+            val servesArea = covers(feed.bbox) ||
                 feed.staticRefs.any { it in nearbyIds } ||
                 (feed.bbox == null && feed.staticRefs.isEmpty() && normalize(feed.provider) in nearbyProviders)
+            servesArea && (countries.isEmpty() || feed.countryCode.isEmpty() || feed.countryCode in countries)
         }
 
         return matches
@@ -129,6 +145,21 @@ class FeedCatalog private constructor(
             .take(limit)
     }
 
+    /**
+     * Countries of the most local schedule feeds around the point. National aggregates with
+     * international stops reach into neighbouring countries; this keeps their realtime feeds
+     * from showing up abroad.
+     */
+    private fun localCountries(nearby: List<StaticFeed>): Set<String> {
+        for (limitKm in LOCAL_BOX_TIERS_KM) {
+            val countries = nearby
+                .filter { feed -> feed.bbox?.let { it.diagonalKm <= limitKm } == true }
+                .mapNotNullTo(HashSet()) { it.country.ifEmpty { null } }
+            if (countries.isNotEmpty()) return countries
+        }
+        return emptySet()
+    }
+
     private fun coverageArea(feed: RealtimeFeed): Double {
         val own = feed.bbox?.area
         val referenced = feed.staticRefs.mapNotNull { staticFeeds[it]?.bbox?.area }.minOrNull()
@@ -139,6 +170,7 @@ class FeedCatalog private constructor(
         const val CATALOG_URL = "https://files.mobilitydatabase.org/feeds_v2.csv"
         const val DEFAULT_MARGIN_KM = 10.0
         const val MAX_FEEDS = 12
+        private val LOCAL_BOX_TIERS_KM = doubleArrayOf(300.0, 1000.0)
 
         fun parse(reader: Reader): FeedCatalog {
             var columns: Map<String, Int>? = null
@@ -167,7 +199,7 @@ class FeedCatalog private constructor(
 
                 when (get("data_type").lowercase()) {
                     "gtfs" -> {
-                        statics[id] = StaticFeed(id, get("provider"), bbox())
+                        statics[id] = StaticFeed(id, get("provider"), get("location.country_code").uppercase(), bbox())
                     }
 
                     "gtfs_rt", "gtfs-rt" -> {
@@ -192,7 +224,7 @@ class FeedCatalog private constructor(
                             status = status,
                             municipality = get("location.municipality"),
                             subdivision = get("location.subdivision_name"),
-                            countryCode = get("location.country_code"),
+                            countryCode = get("location.country_code").uppercase(),
                             licenseUrl = get("urls.license").ifEmpty { get("urls.license_url") },
                         )
                     }

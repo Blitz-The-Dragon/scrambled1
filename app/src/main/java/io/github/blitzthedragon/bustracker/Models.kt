@@ -20,4 +20,7 @@ sealed class FeedState {
     object SpecialAccess : FeedState()
     data class Live(val vehicles: Int) : FeedState()
     data class Failed(val reason: String) : FeedState()
+
+    /** The feed works, but its nearest vehicle is [km] away, so it serves somewhere else. */
+    data class FarAway(val km: Int) : FeedState()
 }

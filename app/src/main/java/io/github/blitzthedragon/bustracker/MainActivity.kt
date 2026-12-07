@@ -34,6 +34,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import io.github.blitzthedragon.bustracker.data.FeedCatalog
 import io.github.blitzthedragon.bustracker.data.Format
+import io.github.blitzthedragon.bustracker.data.Geo
 import io.github.blitzthedragon.bustracker.data.GtfsRealtime
 import io.github.blitzthedragon.bustracker.data.Http
 import io.github.blitzthedragon.bustracker.data.HttpStatusException
@@ -485,14 +486,22 @@ class MainActivity : AppCompatActivity() {
 
     private suspend fun refreshVehicles() {
         val current = feeds
+        val area = selectedArea ?: return
         if (current.isEmpty()) return
+        // Feeds already found to run somewhere else aren't polled again.
+        val toFetch = current.filter { feedStates[it.id] !is FeedState.FarAway }
+        if (toFetch.isEmpty()) {
+            updateVehicles()
+            updateStatusSummary()
+            return
+        }
         progress.visibility = View.VISIBLE
         val results = coroutineScope {
-            current.map { feed -> async(Dispatchers.IO) { fetchFeed(feed) } }.awaitAll()
+            toFetch.map { feed -> async(Dispatchers.IO) { fetchFeed(feed, area) } }.awaitAll()
         }
         if (current !== feeds) return
         val now = System.currentTimeMillis()
-        current.forEachIndexed { index, feed ->
+        toFetch.forEachIndexed { index, feed ->
             val result = results[index]
             feedStates[feed.id] = result.state
             val fetched = result.vehicles
@@ -511,7 +520,7 @@ class MainActivity : AppCompatActivity() {
     private class FetchResult(val state: FeedState, val vehicles: List<Vehicle>?)
 
     /** Runs on a background thread. */
-    private fun fetchFeed(feed: RealtimeFeed): FetchResult {
+    private fun fetchFeed(feed: RealtimeFeed, area: GeoPoint): FetchResult {
         if (feed.needsSpecialAccess) return FetchResult(FeedState.SpecialAccess, null)
         val key = apiKeyFor(feed)
         if (feed.needsApiKey && key == null) return FetchResult(FeedState.NeedsKey, null)
@@ -520,10 +529,14 @@ class MainActivity : AppCompatActivity() {
             val snapshot = GtfsRealtime.parse(Http.get(request.url, request.headers))
             val nowSeconds = System.currentTimeMillis() / 1000
             val reference = if (snapshot.headerTimestamp > 0) snapshot.headerTimestamp else nowSeconds
-            val vehicles = snapshot.vehicles
+            val records = snapshot.vehicles
                 .filter { it.timestamp <= 0 || reference - it.timestamp < STALE_AFTER_SECONDS }
                 .distinctBy { it.key }
-                .map { toVehicle(feed, it) }
+            val nearestKm = Geo.nearestKm(area.latitude, area.longitude, records)
+            if (nearestKm != null && nearestKm > NEARBY_KM) {
+                return FetchResult(FeedState.FarAway(nearestKm.roundToInt()), emptyList())
+            }
+            val vehicles = records.map { toVehicle(feed, it) }
             FetchResult(FeedState.Live(vehicles.size), vehicles)
         } catch (e: HttpStatusException) {
             val denied = e.code == 401 || e.code == 403
@@ -573,8 +586,10 @@ class MainActivity : AppCompatActivity() {
         val states = feeds.mapNotNull { feedStates[it.id] }
         val live = states.count { it is FeedState.Live }
         val needKey = states.count { it is FeedState.NeedsKey }
+        val farAway = states.count { it is FeedState.FarAway }
         val text = when {
             count == 0 && live == 0 && needKey > 0 -> getString(R.string.status_all_need_key)
+            count == 0 && live == 0 && farAway == states.size -> getString(R.string.status_none_nearby)
             count == 0 && live == 0 -> getString(R.string.status_feeds_down)
             else -> {
                 val parts = mutableListOf(
@@ -667,18 +682,29 @@ class MainActivity : AppCompatActivity() {
                 .show()
             return
         }
-        val items = current.map { describeFeed(it) }.toTypedArray()
+        val ordered = current.sortedBy { listOrder(feedStates[it.id]) }
+        val items = ordered.map { describeFeed(it) }.toTypedArray()
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.feeds_title)
-            .setItems(items) { _, which -> onFeedTapped(current[which]) }
+            .setItems(items) { _, which -> onFeedTapped(ordered[which]) }
             .setPositiveButton(R.string.close, null)
             .show()
+    }
+
+    private fun listOrder(state: FeedState?): Int = when (state) {
+        is FeedState.Live -> 0
+        FeedState.NeedsKey -> 1
+        FeedState.Loading, null -> 2
+        is FeedState.Failed -> 3
+        FeedState.SpecialAccess -> 4
+        is FeedState.FarAway -> 5
     }
 
     private fun describeFeed(feed: RealtimeFeed): String {
         val status = when (val state = feedStates[feed.id]) {
             is FeedState.Live -> resources.getQuantityString(R.plurals.feed_live, state.vehicles, state.vehicles)
             is FeedState.Failed -> getString(R.string.feed_failed, state.reason)
+            is FeedState.FarAway -> getString(R.string.feed_far_away, Format.distance(state.km, miles))
             FeedState.NeedsKey -> getString(R.string.feed_needs_key)
             FeedState.SpecialAccess -> getString(R.string.feed_special_access)
             FeedState.Loading, null -> getString(R.string.feed_loading)
@@ -702,6 +728,8 @@ class MainActivity : AppCompatActivity() {
             parts.add(resources.getQuantityString(R.plurals.feed_live, state.vehicles, state.vehicles))
         } else if (state is FeedState.Failed) {
             parts.add(getString(R.string.feed_failed, state.reason))
+        } else if (state is FeedState.FarAway) {
+            parts.add(getString(R.string.feed_far_away, Format.distance(state.km, miles)))
         }
         parts.add(getString(R.string.feed_source, feed.url))
         val builder = MaterialAlertDialogBuilder(this)
@@ -766,6 +794,7 @@ class MainActivity : AppCompatActivity() {
         private const val REFRESH_INTERVAL_MS = 20_000L
         private const val KEEP_AFTER_FAILURE_MS = 2 * 60_000L
         private const val STALE_AFTER_SECONDS = 30L * 60
+        private const val NEARBY_KM = 60.0
         private const val LOCATE_TIMEOUT_MS = 20_000L
         private const val RECENT_FIX_MS = 15 * 60_000L
         private const val AREA_ZOOM = 13.5
